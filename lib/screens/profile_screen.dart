@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:material_ui/material_ui.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wisata_candi/widgets/edit_fullname_dialog.dart';
 
@@ -19,6 +22,80 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String userName = '';
   int favoriteCandiCount = 0;
   late Color iconColor;
+  File? profileImage;
+  final ImagePicker picker = ImagePicker();
+
+  //Mngambil foto profil yangh sudah tersimpam
+  Future<void> loadProfileImage() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    final imagePath = prefs.getString('profile_image_path');
+
+    if (imagePath != null && imagePath.isNotEmpty) {
+      setState(() {
+        profileImage = File(imagePath);
+      });
+    }
+  }
+
+  //mengambil gambar dari kamera atau galeri
+  Future<void> pickImage(ImageSource source) async {
+
+    try {
+      final XFile? image = await picker.pickImage(
+        source: source,
+        imageQuality: 80,
+        );
+
+      if (image != null) return;
+
+      final prefs = await SharedPreferences.getInstance();
+    
+      // Simpan path gambar ke 
+      await prefs.setString('profile_image_Path', 
+      image.path
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        profileImage = File(image.path);
+      });
+    } catch (e) {
+      debugPrint('Gagal mengambil gambar: $e');
+    }
+    
+  }
+
+  //menampilkan pilihan kamera dan galeri
+  void showImageSource() {
+    showModalBottomSheet(
+      context: context,
+      builder: (context) {
+        return SafeArea(
+          child: Wrap(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.camera_alt),
+                title: const Text('Kamera'),
+                onTap: () {
+                  Navigator.pop(context);
+                  pickImage(ImageSource.camera);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library),
+                title: const Text('Galeri'),
+                onTap: () {
+                  Navigator.pop(context);
+                  pickImage(ImageSource.gallery);
+                },
+              ),
+            ],
+          ),
+        );
+      }
+    );
 
   // Mengambil data pengguna dari SharedPreferences
   Future<void> loadUserData() async {
@@ -98,6 +175,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.initState();
     loadUserData();
     loadFavoriteCount();
+    loadProfileImage();
   }
 
   // TODO: 5. Implementasi fungsi signIn
@@ -206,14 +284,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ),
                           child: const CircleAvatar(
                             radius: 50,
-                            backgroundImage: AssetImage(
-                              'images/placeholder_image.png',
-                            ),
+                            backgroundImage: profileImage != null
+                                ? FileImage(profileImage!)
+                                : const AssetImage('images/placeholder_image.png'),
                           ),
                         ),
                         if (isSignedIn)
                           IconButton(
-                            onPressed: () {},
+                            onPressed: showImageSource,
                             icon: Icon(
                               Icons.camera_alt,
                               color: Colors.deepPurple[50],
@@ -273,4 +351,5 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
+}
 }
