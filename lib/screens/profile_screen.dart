@@ -1,7 +1,9 @@
-import 'dart:io';
+
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:encrypt/encrypt.dart' as encrypt;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wisata_candi/widgets/edit_fullname_dialog.dart';
@@ -16,148 +18,90 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  // TODO: 1. Deklarasikan variabel yang dibutuhkan
   bool isSignedIn = false;
   String fullName = '';
   String userName = '';
   int favoriteCandiCount = 0;
-  late Color iconColor;
-  File? profileImage;
+
+  Uint8List? profileImageBytes;
+
   final ImagePicker picker = ImagePicker();
 
-  //Mngambil foto profil yangh sudah tersimpam
-  Future<void> loadProfileImage() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    final imagePath = prefs.getString('profile_image_path');
-
-    if (imagePath != null && imagePath.isNotEmpty) {
-      setState(() {
-        profileImage = File(imagePath);
-      });
-    }
-  }
-
-  //mengambil gambar dari kamera atau galeri
-  Future<void> pickImage(ImageSource source) async {
-
-    try {
-      final XFile? image = await picker.pickImage(
-        source: source,
-        imageQuality: 80,
-        );
-
-      if (image != null) return;
-
-      final prefs = await SharedPreferences.getInstance();
-    
-      // Simpan path gambar ke 
-      await prefs.setString('profile_image_Path', 
-      image.path
-      );
-
-      if (!mounted) return;
-
-      setState(() {
-        profileImage = File(image.path);
-      });
-    } catch (e) {
-      debugPrint('Gagal mengambil gambar: $e');
-    }
-    
-  }
-
-  //menampilkan pilihan kamera dan galeri
-  void showImageSource() {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) {
-        return SafeArea(
-          child: Wrap(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.camera_alt),
-                title: const Text('Kamera'),
-                onTap: () {
-                  Navigator.pop(context);
-                  pickImage(ImageSource.camera);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_library),
-                title: const Text('Galeri'),
-                onTap: () {
-                  Navigator.pop(context);
-                  pickImage(ImageSource.gallery);
-                },
-              ),
-            ],
-          ),
-        );
-      }
-    );
-
-  // Mengambil data pengguna dari SharedPreferences
+  // Mengambil data pengguna
   Future<void> loadUserData() async {
     final prefs = await SharedPreferences.getInstance();
 
     final signedIn = prefs.getBool('isSignedIn') ?? false;
+    final savedImage = prefs.getString('profile_image_base64');
 
-    if (!signedIn) {
-      setState(() {
-        isSignedIn = false;
-        fullName = '';
-        userName = '';
-      });
-      return;
-    }
+    String decryptedName = '';
+    String decryptedUsername = '';
 
-    try {
-      final keyString = prefs.getString('key') ?? '';
-      final ivString = prefs.getString('iv') ?? '';
+    if (signedIn) {
+      try {
+        final keyString = prefs.getString('key') ?? '';
+        final ivString = prefs.getString('iv') ?? '';
 
-      final encryptedName = prefs.getString('fullname') ?? '';
-      final encryptedUsername = prefs.getString('username') ?? '';
+        final encryptedName = prefs.getString('fullname') ?? '';
+        final encryptedUsername = prefs.getString('username') ?? '';
 
-      if (keyString.isEmpty ||
-          ivString.isEmpty ||
-          encryptedName.isEmpty ||
-          encryptedUsername.isEmpty) {
-        return;
+        if (keyString.isNotEmpty &&
+            ivString.isNotEmpty &&
+            encryptedName.isNotEmpty &&
+            encryptedUsername.isNotEmpty) {
+          final key = encrypt.Key.fromBase64(keyString);
+          final iv = encrypt.IV.fromBase64(ivString);
+
+          final encrypter = encrypt.Encrypter(
+            encrypt.AES(key),
+          );
+
+          decryptedName = encrypter.decrypt64(
+            encryptedName,
+            iv: iv,
+          );
+
+          decryptedUsername = encrypter.decrypt64(
+            encryptedUsername,
+            iv: iv,
+          );
+        }
+      } catch (e) {
+        debugPrint('Gagal mengambil data pengguna: $e');
       }
-
-      final key = encrypt.Key.fromBase64(keyString);
-      final iv = encrypt.IV.fromBase64(ivString);
-
-      final encrypter = encrypt.Encrypter(encrypt.AES(key));
-
-      final decryptedName = encrypter.decrypt64(encryptedName, iv: iv);
-
-      final decryptedUsername = encrypter.decrypt64(encryptedUsername, iv: iv);
-
-      if (!mounted) return;
-
-      setState(() {
-        isSignedIn = true;
-        fullName = decryptedName;
-        userName = decryptedUsername;
-      });
-    } catch (e) {
-      debugPrint('Gagal mengambil data pengguna: $e');
     }
+
+    Uint8List? imageBytes;
+
+    if (signedIn && savedImage != null && savedImage.isNotEmpty) {
+      try {
+        imageBytes = base64Decode(savedImage);
+      } catch (e) {
+        debugPrint('Gagal membaca foto profil: $e');
+      }
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      isSignedIn = signedIn;
+      fullName = decryptedName;
+      userName = decryptedUsername;
+      profileImageBytes = imageBytes;
+    });
   }
 
+  // Menghitung jumlah candi favorit
   Future<void> loadFavoriteCount() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // Mengambil seluruh key SharedPreferences
     final keys = prefs.getKeys();
 
-    // Menghitung jumlah favorit yang bernilai true
     int count = 0;
 
     for (final key in keys) {
-      if (key.startsWith('favorite_') && prefs.getBool(key) == true) {
+      if (key.startsWith('favorite_') &&
+          prefs.getBool(key) == true) {
         count++;
       }
     }
@@ -171,23 +115,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   void initState() {
-    // TODO: implement initState
     super.initState();
+
     loadUserData();
     loadFavoriteCount();
-    loadProfileImage();
   }
 
-  // TODO: 5. Implementasi fungsi signIn
-  void signIn() async {
+  // Menuju halaman Sign In
+  Future<void> signIn() async {
     await Navigator.pushNamed(context, '/signin');
 
-    // Memuat ulang data setelah kembali dari halaman Sign In
     if (!mounted) return;
+
     await loadUserData();
   }
 
-  // TODO: 6. Implementasi fungsi signOut
+  // Keluar dari akun
   Future<void> signOut() async {
     final prefs = await SharedPreferences.getInstance();
 
@@ -196,25 +139,113 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await prefs.setString('username', '');
     await prefs.setString('password', '');
 
+    await prefs.remove('profile_image_base64');
+
+    if (!mounted) return;
+
     setState(() {
       isSignedIn = false;
       fullName = '';
       userName = '';
+      profileImageBytes = null;
     });
   }
 
-  // TODO: 7. Implementasi fungsi Edit Full Name
+  // Mengambil gambar dari galeri atau kamera
+  Future<void> getImage(ImageSource source) async {
+    try {
+      final XFile? pickedFile = await picker.pickImage(
+        source: source,
+        imageQuality: 70,
+        maxWidth: 800,
+      );
+
+      if (pickedFile == null) return;
+
+      final bytes = await pickedFile.readAsBytes();
+
+      final prefs = await SharedPreferences.getInstance();
+
+      await prefs.setString(
+        'profile_image_base64',
+        base64Encode(bytes),
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        profileImageBytes = bytes;
+      });
+    } catch (e) {
+      debugPrint('Gagal mengambil gambar: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengambil gambar: $e'),
+        ),
+      );
+    }
+  }
+
+  // Menampilkan pilihan galeri dan kamera
+  void showPicker() {
+    showModalBottomSheet(
+      context: context,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo),
+                title: const Text('Pilih dari Galeri'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  getImage(ImageSource.gallery);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.camera_alt),
+                title: const Text('Ambil Foto'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  getImage(ImageSource.camera);
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // Menampilkan foto profil
+  ImageProvider get profileImageProvider {
+    if (profileImageBytes != null) {
+      return MemoryImage(profileImageBytes!);
+    }
+
+    return const AssetImage(
+      'images/placeholder_image.png',
+    );
+  }
+
+  // Mengubah nama lengkap
   Future<void> editFullName() async {
-    // Tampilkan dialog edit nama
     final newName = await showDialog<String>(
       context: context,
       builder: (dialogContext) {
-        return EditFullNameDialog(initialName: fullName);
+        return EditFullNameDialog(
+          initialName: fullName,
+        );
       },
     );
 
-    // Validasi hasil dialog
-    if (!mounted || newName == null || newName.isEmpty) {
+    if (!mounted ||
+        newName == null ||
+        newName.trim().isEmpty) {
       return;
     }
 
@@ -225,25 +256,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final ivString = prefs.getString('iv') ?? '';
 
       if (keyString.isEmpty || ivString.isEmpty) {
-        throw Exception('Encryption key atau IV tidak ditemukan');
+        throw Exception(
+          'Encryption key atau IV tidak ditemukan',
+        );
       }
 
       final key = encrypt.Key.fromBase64(keyString);
       final iv = encrypt.IV.fromBase64(ivString);
 
-      final encrypter = encrypt.Encrypter(encrypt.AES(key));
+      final encrypter = encrypt.Encrypter(
+        encrypt.AES(key),
+      );
 
-      // Enkripsi nama baru
-      final encryptedName = encrypter.encrypt(newName, iv: iv);
+      final encryptedName = encrypter.encrypt(
+        newName.trim(),
+        iv: iv,
+      );
 
-      // Simpan ke SharedPreferences
-      await prefs.setString('fullname', encryptedName.base64);
+      await prefs.setString(
+        'fullname',
+        encryptedName.base64,
+      );
 
       if (!mounted) return;
 
-      // Perbarui tampilan
       setState(() {
-        fullName = newName;
+        fullName = newName.trim();
       });
 
       debugPrint('Nama berhasil diperbarui');
@@ -262,15 +300,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
             width: double.infinity,
             color: Colors.deepPurple,
           ),
+
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16,
+            ),
             child: Column(
               children: [
-                // TODO: 2. Buat bagian ProfileHeader yang berisi gambar profil
+                // Foto profil
                 Align(
                   alignment: Alignment.topCenter,
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 200 - 50),
+                    padding: const EdgeInsets.only(
+                      top: 150,
+                    ),
                     child: Stack(
                       alignment: Alignment.bottomRight,
                       children: [
@@ -282,16 +325,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                             shape: BoxShape.circle,
                           ),
-                          child: const CircleAvatar(
+                          child: CircleAvatar(
                             radius: 50,
-                            backgroundImage: profileImage != null
-                                ? FileImage(profileImage!)
-                                : const AssetImage('images/placeholder_image.png'),
+                            backgroundImage: profileImageProvider,
                           ),
                         ),
+
                         if (isSignedIn)
                           IconButton(
-                            onPressed: showImageSource,
+                            onPressed: showPicker,
                             icon: Icon(
                               Icons.camera_alt,
                               color: Colors.deepPurple[50],
@@ -301,19 +343,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ),
-                // TODO: 3. Buat bagian ProfileInfo yang berisi info profil
+
                 const SizedBox(height: 20),
-                Divider(color: Colors.deepPurple[100]),
+
+                Divider(
+                  color: Colors.deepPurple[100],
+                ),
+
                 const SizedBox(height: 4),
+
+                // Username
                 ProfileInfoItem(
                   icon: Icons.lock,
                   label: 'Pengguna',
                   value: userName,
                   iconColor: Colors.amber,
                 ),
+
                 const SizedBox(height: 4),
-                Divider(color: Colors.deepPurple[100]),
+
+                Divider(
+                  color: Colors.deepPurple[100],
+                ),
+
                 const SizedBox(height: 4),
+
+                // Nama lengkap
                 ProfileInfoItem(
                   icon: Icons.person,
                   label: 'Nama',
@@ -322,19 +377,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   onEditPressed: editFullName,
                   iconColor: Colors.blue,
                 ),
+
                 const SizedBox(height: 4),
-                Divider(color: Colors.deepPurple[100]),
+
+                Divider(
+                  color: Colors.deepPurple[100],
+                ),
+
                 const SizedBox(height: 4),
+
+                // Jumlah favorit
                 ProfileInfoItem(
                   icon: Icons.favorite,
                   label: 'Favorit',
                   value: favoriteCandiCount.toString(),
                   iconColor: Colors.red,
                 ),
-                // TODO: 4. Buat ProfileActions yang berisi TextButton sign in/out
+
                 const SizedBox(height: 4),
-                Divider(color: Colors.deepPurple[100]),
+
+                Divider(
+                  color: Colors.deepPurple[100],
+                ),
+
                 const SizedBox(height: 20),
+
+                // Tombol Sign In / Sign Out
                 isSignedIn
                     ? TextButton(
                         onPressed: signOut,
@@ -351,5 +419,4 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
-}
 }

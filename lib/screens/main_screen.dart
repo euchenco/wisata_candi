@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'favorite_screen.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
